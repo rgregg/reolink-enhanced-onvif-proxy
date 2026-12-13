@@ -135,7 +135,7 @@ These fall back to closed-loop `ContinuousMove`: each axis moves in turn while t
 Learned at runtime, per camera:
 - **Counter direction** — lake_view's pan position counts down going right; a TrackMix counts up.
 - **Overshoot** — polling lag plus coast after `Stop`, used as lead on later moves.
-- **Minimum movement** — a TrackMix moves ~20 units per command whatever the speed, so corrections smaller than that are skipped. That sets the accuracy floor (about +/-1.5% of the frame at 1x).
+- **Minimum movement** — every command moves at least some fixed distance whatever the speed or pulse length (~20 units on a TrackMix, 7-11 on an RLC-823S1/S2), so the proxy stops once it is within half of that step instead of swinging back and forth across the target. That sets the accuracy floor (about +/-1.5% of the frame at 1x on a TrackMix). If you have measured it, set `min_step_units` so the very first moves after a restart already respect it.
 
 The first move or two after a restart are less accurate while these are learned.
 
@@ -189,6 +189,7 @@ cameras:
     fov_pan_units: int    # Horizontal FOV in position units at full zoom-out (default: 170)
     fov_tilt_units: int   # Vertical FOV in position units at full zoom-out (default: 95)
     move_speed: int       # Movement speed for feedback moves, 1-64 (default: 15)
+    min_step_units: float # Smallest distance one move command travels (default: 0 = learn it)
 ```
 
 The `fov_pan_units` and `fov_tilt_units` values control how far the camera moves for click-to-move. Increase them if the camera doesn't move far enough, decrease if it overshoots. These values are automatically scaled by zoom level — when zoomed in, movements are proportionally smaller.

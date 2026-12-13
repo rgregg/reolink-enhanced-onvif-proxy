@@ -430,6 +430,7 @@ class ONVIFServer:
             pan_units=self.config.fov_pan_units / mag,
             tilt_units=self.config.fov_tilt_units / mag,
             move_speed=self.config.move_speed,
+            min_step=self.config.min_step_units,
         )
         target_step = self._zoom_target(zf, start_step, zoom)
         if target_step != start_step:
