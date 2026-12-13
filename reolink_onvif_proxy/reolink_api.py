@@ -376,26 +376,40 @@ class ReolinkAPI:
         tilt_units: float,
         move_speed: int = 15,
         channel: int = 0,
+        min_step: float = 0.0,
     ) -> bool:
         """Implement RelativeMove with ContinuousMove and position feedback.
 
         pan/tilt are ONVIF FOV offsets (-1..1); pan_units/tilt_units are the
         camera position units spanning the current view (already scaled for
         zoom). Each axis moves in turn, closed-loop, with correction passes.
+
+        min_step is the smallest distance one move command travels, in
+        position units (it does not scale with zoom). 0 means learn it from
+        the camera. Moves within half a step of the target are not attempted,
+        since any command would land further off.
         """
         for axis, amount, units in (("pan", pan, pan_units), ("tilt", tilt, tilt_units)):
             distance = abs(amount) * units / 2
-            tolerance = max(2.0, units * 0.015)
-            if distance < tolerance:
+            if distance <= self._tolerance(axis, units, min_step):
                 continue
             if axis == "pan":
                 ops = ("Right", "Left") if amount > 0 else ("Left", "Right")
             else:
                 ops = ("Up", "Down") if amount > 0 else ("Down", "Up")
             await self._move_axis(
-                username, password, axis, ops, distance, tolerance, move_speed, channel
+                username, password, axis, ops, distance, units, min_step, move_speed, channel
             )
         return True
+
+    def _tolerance(self, axis: str, units: float, min_step: float) -> float:
+        """How close to the target is good enough for one axis.
+
+        A command never moves less than the minimum step, so from within
+        half a step of the target any further command lands further off.
+        """
+        step = min_step if min_step > 0 else self._min_pulse.get(axis, 0.0)
+        return max(2.0, units * 0.015, step / 2)
 
     async def _axis_position(self, username: str, password: str, axis: str, channel: int) -> int:
         pos = await self.get_position(username, password, channel)
@@ -408,7 +422,8 @@ class ReolinkAPI:
         axis: str,
         ops: tuple[str, str],
         distance: float,
-        tolerance: float,
+        units: float,
+        min_step: float,
         move_speed: int,
         channel: int,
     ) -> None:
@@ -418,8 +433,11 @@ class ReolinkAPI:
         counts down going right, TrackMix counts up), so it is learned from
         the first movement. The overshoot (polling lag plus coast after Stop)
         is learned and used as lead. Each command also moves some minimum
-        distance (~20 units on a TrackMix, whatever the speed), so a correction
-        that would land further off than the current error is skipped.
+        distance (~20 units on a TrackMix, 7-11 on an RLC-823S1/S2, whatever
+        the speed and pulse length), so the loop stops once it is within half
+        of that step rather than swinging back and forth across the target.
+        The step comes from config, or is learned from slow correction pulses
+        that travel at least twice as far as asked.
         """
         start = await self._axis_position(username, password, axis, channel)
         current = start
@@ -432,15 +450,13 @@ class ReolinkAPI:
             else:
                 progress = (current - start) * (direction if forward_positive else -direction)
             remaining = distance - progress
-            if abs(remaining) < tolerance:
+            if abs(remaining) <= self._tolerance(axis, units, min_step):
                 break
 
             op = ops[0] if remaining > 0 else ops[1]
             speed = move_speed if attempt == 0 else max(1, move_speed // 3)
             lead = self._lead.get(axis, 0.0)
             target = max(abs(remaining) - lead, 1.0)
-            if attempt > 0 and self._min_pulse.get(axis, 0.0) >= 2 * abs(remaining):
-                break  # smallest possible nudge would land further off
             segment_start = current
 
             await self.ptz_control(username, password, op, speed, channel)
@@ -470,7 +486,9 @@ class ReolinkAPI:
                     "Camera %s: %s position %s when moving %s",
                     self.host, axis, "increases" if increases else "decreases", op,
                 )
-            if target <= 1.0:
+            if target <= 1.0 or (attempt > 0 and abs(moved) >= 2 * target):
+                # A pulse that went at least twice as far as asked was set by
+                # the camera's minimum step, not by when we sent Stop.
                 prev = self._min_pulse.get(axis)
                 self._min_pulse[axis] = abs(moved) if prev is None else 0.5 * prev + 0.5 * abs(moved)
             else:

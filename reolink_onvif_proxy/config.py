@@ -22,6 +22,9 @@ class CameraConfig:
     # Movement speed for position-feedback moves (1-64).
     # Lower = more precise but slower.
     move_speed: int = 15
+    # Smallest distance one move command travels, in position units
+    # (e.g. 7-11 on an RLC-823S1/S2). 0 = learn it from the camera.
+    min_step_units: float = 0.0
     # Optical magnification at calibrated zoom steps, e.g. {0: 1.0, 20: 2.68}.
     # Used to turn Frigate's drag-to-zoom box into an exact zoom step.
     # Without it, zoom is assumed geometric from 1x to max_zoom_magnification.
@@ -52,6 +55,7 @@ def load_config(path: str | Path) -> ProxyConfig:
                 fov_pan_units=cam.get("fov_pan_units", 170),
                 fov_tilt_units=cam.get("fov_tilt_units", 95),
                 move_speed=cam.get("move_speed", 15),
+                min_step_units=float(cam.get("min_step_units", 0.0)),
                 zoom_magnification={
                     int(k): float(v) for k, v in (cam.get("zoom_magnification") or {}).items()
                 },
